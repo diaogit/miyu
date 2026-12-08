@@ -22,6 +22,18 @@ export function createBlobStore({ dir }) {
     return join(dir, `${id}.bin`);
   }
 
+  /**
+   * A sink for streaming an upload straight to disk.
+   *
+   * Attachments are tens of megabytes; buffering them in memory would cap the
+   * practical upload size at whatever the host's RAM allows.
+   */
+  async function createSink(id) {
+    await ensure();
+    const target = pathFor(id);
+    return { path: target, stream: createWriteStream(target, { flags: 'wx', mode: 0o600 }) };
+  }
+
   async function write(id, source) {
     await ensure();
     const target = pathFor(id);
@@ -46,5 +58,5 @@ export function createBlobStore({ dir }) {
     await rm(pathFor(id), { force: true });
   }
 
-  return { ensure, write, readStream, sizeOf, remove };
+  return { ensure, createSink, write, readStream, sizeOf, remove };
 }

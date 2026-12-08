@@ -1,5 +1,7 @@
 # 密语 / Miyu
 
+**English** · [简体中文](README.zh-CN.md)
+
 An end-to-end encrypted messenger you can host yourself: an Android client, and a
 relay that only ever stores ciphertext.
 
@@ -23,9 +25,10 @@ the device; the server knows nothing but a random device id.
 - **Groups up to 16 people** built on Signal sender keys. Roster changes bump an
   epoch and rotate every member's key, so a removed member cannot read anything
   sent afterwards.
-- **Photos, files, videos** up to 60 MB. Images are re-encoded before upload
-  (a 23 MB photo becomes ~40 KB), a thumbnail goes first, and the whole thing is
-  padded to uniform sizes so the relay cannot tell a sticker from a video.
+- **Photos, files, videos** with a 60 MB default ceiling (see below). Images are
+  re-encoded before upload (a 23 MB photo becomes ~40 KB), a thumbnail goes first,
+  and everything is padded to uniform sizes so the relay cannot tell a sticker
+  from a video.
 - **QR invites**: the invite carries the sender's identity key, so adding a
   contact pins their key out-of-band and the relay cannot swap it later.
 - **No Google dependencies**: QR scanning uses CameraX + ZXing, delivery uses a
@@ -78,6 +81,33 @@ full matrix:
 - **Behind Cloudflare Tunnel**, for hosts without a public IP
 
 Whatever you choose, put TLS in front: the relay speaks plain HTTP on 9999.
+
+#### About that 60 MB attachment limit
+
+It is **not** a protocol limit, and it is **not** a hard limit for your own
+deployment. The chain is:
+
+| Layer | Default | Where it comes from |
+|---|---|---|
+| client | 60 MiB | `BuildConfig.MAX_UPLOAD_MB`, chosen so one upload stays under Cloudflare's 100 MB per-request proxy limit |
+| relay | 64 MiB | `ATTACHMENT_MAX_BYTES` in `.env.example` |
+| Cloudflare | 100 MB per request | only when the relay sits behind a Cloudflare Tunnel |
+
+**Cloudflare's ceiling only applies if you put Cloudflare in front.** On a public
+VPS with Caddy or nginx terminating TLS, there is no proxy cap — raise both
+numbers and rebuild:
+
+```bash
+# client
+gradle :app:assembleRelease -PmaxUploadMb=500      # 500 MiB
+# relay
+ATTACHMENT_MAX_BYTES=524288000
+```
+
+Uploads are streamed straight to disk, so the relay's RAM is not the limit; the
+only real constraints are disk space and your uplink. The stored blob is the
+ciphertext (plaintext + 16 byte GCM tag) rounded up to a multiple of 64 KiB, and
+attachments are not chunked, so a dropped upload starts over.
 
 ### 2. Build the app
 

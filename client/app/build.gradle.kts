@@ -30,6 +30,17 @@ android {
         // Empty by default: the setup screen asks the user for the relay URL.
         buildConfigField("String", "RELAY_URL", "\"${project.findProperty("relayUrl") ?: ""}\"")
 
+        // Client-side ceiling for attachments. 60 MiB keeps a single upload
+        // comfortably under Cloudflare's 100 MB per-request limit, which only
+        // applies when the relay is behind Cloudflare. On a public VPS with a
+        // direct TLS terminator, raise it and match ATTACHMENT_MAX_BYTES:
+        //   gradle :app:assembleRelease -PmaxUploadMb=500
+        buildConfigField(
+            "int",
+            "MAX_UPLOAD_MB",
+            (project.findProperty("maxUploadMb") as String? ?: "60"),
+        )
+
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }

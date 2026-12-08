@@ -57,8 +57,10 @@ count is visible).
 4. **Group membership is trust-on-first-use.** Any member can add someone; only
    the owner can remove or rename. A member who is removed cannot read future
    messages, but they already saw everything before that.
-5. **Attachments are capped at 60 MiB** and not chunked, so a large video will be
-   refused rather than uploaded slowly.
+5. **Attachments are single-part and the client defaults to a 60 MiB ceiling**
+   (build-time `-PmaxUploadMb`, chosen for Cloudflare-proxied relays). Raise it on
+   a direct VPS deployment; they are still not chunked, so an interrupted upload
+   restarts from zero.
 6. **The relay has no authentication beyond a bearer token**, issued once at
    registration and stored only as a SHA-256 hash. Rotating it means re-registering
    (new identity).

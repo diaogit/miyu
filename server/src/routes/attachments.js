@@ -1,8 +1,10 @@
 import { HttpError, notFound } from '../lib/errors.js';
 import { newId } from '../lib/ids.js';
-import { sendJson, readBody } from '../lib/http.js';
+import { sendJson } from '../lib/http.js';
 import { authenticate } from '../lib/validate.js';
-import { Readable } from 'node:stream';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { rm } from 'node:fs/promises';
 
 export function registerAttachmentRoutes(router, ctx) {
   const { stmts, config, limiter, blobs } = ctx;
@@ -30,8 +32,32 @@ export function registerAttachmentRoutes(router, ctx) {
       }
     }
 
-    const body = await readBody(req, config.attachmentMaxBytes);
-    if (body.length === 0 || body.length % config.attachmentPadBytes !== 0) {
+    const id = newId();
+    const sink = await blobs.createSink(id);
+
+    let received = 0;
+    const meter = new Transform({
+      transform(chunk, _encoding, callback) {
+        received += chunk.byteLength;
+        if (received > config.attachmentMaxBytes) {
+          callback(new HttpError(413, 'blob_too_large', `blob exceeds ${config.attachmentMaxBytes} bytes`));
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+
+    try {
+      await pipeline(req, meter, sink.stream);
+    } catch (err) {
+      await rm(sink.path, { force: true });
+      throw err instanceof HttpError
+        ? err
+        : new HttpError(400, 'upload_failed', 'upload aborted');
+    }
+
+    if (received === 0 || received % config.attachmentPadBytes !== 0) {
+      await rm(sink.path, { force: true });
       throw new HttpError(
         400,
         'invalid_blob_size',
@@ -39,14 +65,11 @@ export function registerAttachmentRoutes(router, ctx) {
       );
     }
 
-    const id = newId();
-    await blobs.write(id, Readable.from(body));
-
     const now = Date.now();
     const expiresAt = now + config.attachmentTtlSeconds * 1000;
-    stmts.insertAttachment.run(id, self.id, body.length, now, expiresAt);
+    stmts.insertAttachment.run(id, self.id, received, now, expiresAt);
 
-    sendJson(res, 201, { blobId: id, size: body.length, expiresAt });
+    sendJson(res, 201, { blobId: id, size: received, expiresAt });
   });
 
   // GET /v1/attachments/{id} — any authenticated device may fetch a blob it

@@ -261,8 +261,22 @@ Images render as a downsampled thumbnail (max 720 px, decoded with
 `inSampleSize` so a 50 MP photo does not land in memory). Tapping a bubble
 opens the file through `FileProvider` in whatever app handles its MIME type.
 
-Limit: 60 MiB per file, single blob (the relay caps the padded ciphertext at
-64 MiB). Videos above that need chunking, which is not implemented.
+### Attachment size
+
+The client refuses files above `BuildConfig.MAX_UPLOAD_MB`, 60 MiB by default.
+That number exists to stay under Cloudflare's 100 MB per-request ceiling when the
+relay is behind a tunnel — it is not a property of the protocol.
+
+On a relay that is **not** behind Cloudflare, raise the client ceiling at build
+time and match `ATTACHMENT_MAX_BYTES` on the relay:
+
+```bash
+gradle :app:assembleRelease -PmaxUploadMb=500
+```
+
+The blob that goes over the wire is the ciphertext (plaintext + 16 byte GCM tag)
+rounded up to a multiple of 64 KiB. Attachments are single-part — there is no
+chunking or resume, so an interrupted upload restarts from zero.
 
 ## Layout
 
@@ -361,8 +375,9 @@ app/src/main/java/app/e2ee/chat/
 
 ## Not verified / not implemented
 
-- Files above 60 MiB (no chunking), no resumable upload.
-- Videos are not transcoded; they are sent as-is up to the 60 MiB cap.
+- Files above `MAX_UPLOAD_MB` (60 MiB by default, see above), no chunking, no
+  resumable upload.
+- Videos are not transcoded; they are sent as-is up to the build-time cap.
 - Thumbnail-first and the upload percentage were exercised on localhost, so the
   "preview appears while the full file is still moving" behaviour was not
   observed end-to-end on a slow link.

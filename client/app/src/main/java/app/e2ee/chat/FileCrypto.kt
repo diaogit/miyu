@@ -21,7 +21,16 @@ import javax.crypto.spec.SecretKeySpec
  */
 object FileCrypto {
     const val PAD_BYTES = 64 * 1024
-    const val MAX_BYTES = 60L * 1024 * 1024 // server caps padded ciphertext at 64 MiB
+
+    /**
+     * Client-side ceiling, from `BuildConfig.MAX_UPLOAD_MB` (default 60).
+     *
+     * The default targets the worst case, a relay behind Cloudflare, which
+     * refuses proxied bodies above 100 MB. A relay on a public VPS with a direct
+     * TLS terminator has no such ceiling: rebuild with `-PmaxUploadMb=<n>` and
+     * raise `ATTACHMENT_MAX_BYTES` on the relay to match.
+     */
+    val MAX_BYTES: Long get() = BuildConfig.MAX_UPLOAD_MB.toLong() * 1024L * 1024L
 
     private const val KEY_BYTES = 32
     private const val IV_BYTES = 12

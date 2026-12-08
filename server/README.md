@@ -106,6 +106,11 @@ multiple of `ATTACHMENT_PAD_BYTES` (default 64 KiB) and ≤ `ATTACHMENT_MAX_BYTE
 The client encrypts with a one-time AES-256-GCM key and zero pads *after*
 encryption, so the blob length says nothing about the file.
 
+The body is **streamed to disk** with a running byte count, so a large upload does
+not have to fit in the relay's memory: raise `ATTACHMENT_MAX_BYTES` as far as your
+disk and uplink allow. On a Cloudflare-proxied host the ceiling is Cloudflare's
+100 MB per request, not this setting.
+
 `201` → `{ blobId, size, expiresAt }`
 
 ### `GET /v1/attachments/{id}` / `DELETE /v1/attachments/{id}`
@@ -174,7 +179,7 @@ Two proxy details matter for SSE and large uploads: do not buffer
 | `MESSAGE_TTL_SECONDS` | 2592000 | unacked message retention |
 | `ATTACHMENT_TTL_SECONDS` | 604800 | blob retention |
 | `ATTACHMENT_PAD_BYTES` | 65536 | required blob size granularity |
-| `ATTACHMENT_MAX_BYTES` | 16777216 | upload ceiling (the client caps itself at 60 MiB, `.env` ships 64 MiB) |
+| `ATTACHMENT_MAX_BYTES` | 16777216 | upload ceiling; `.env.example` ships 67108864 (64 MiB). Raise it on a non-Cloudflare deployment and rebuild the client with `-PmaxUploadMb` to match |
 | `REQUEST_TIMEOUT_MS` | 600000 | time allowed to receive one whole request, body included; too small kills large uploads with a bare 408 |
 | `PREKEY_LOW_WATERMARK` | 50 | client should top up below this |
 | `RATE_DEVICE_PER_MINUTE` | 240 | per-device request budget |

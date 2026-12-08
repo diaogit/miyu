@@ -13,6 +13,10 @@ server — anything that can run Node 22 can host it. Pick one of the paths belo
 Whatever you choose, the relay speaks **plain HTTP on port 9999** and must be
 reached only through a TLS terminator.
 
+Attachment uploads stream to disk, so the relay's memory is not the ceiling; only
+disk space, the proxy in front (Cloudflare: 100 MB per request; Caddy/nginx: your
+`client_max_body_size`), and the client's own build-time cap.
+
 ---
 
 ## Requirements
@@ -87,8 +91,8 @@ load-bearing and worth keeping if you write your own:
 
 - `flush_interval -1` on `/v1/messages`, otherwise SSE is buffered and messages
   arrive in bursts;
-- `read_timeout 15m` / `write_timeout 15m`, otherwise a 60 MiB attachment over a
-  slow uplink is cut in the middle.
+- `read_timeout 15m` / `write_timeout 15m`, otherwise a large attachment over a slow
+  uplink is cut in the middle. If you raise `ATTACHMENT_MAX_BYTES`, raise these too.
 
 ### nginx instead of Caddy
 
@@ -124,8 +128,11 @@ Three things that bite here:
   bucket.
 - `SSE_HEARTBEAT_MS` must stay under Cloudflare's 100 s idle timeout. The
   default of 60 s is fine; do not raise it.
-- Cloudflare caps a single proxied upload at 100 MB on Free/Pro. The client caps
-  attachments at 60 MiB, i.e. comfortably below.
+- Cloudflare caps a single proxied upload at 100 MB on Free/Pro, which is why the
+  client defaults to a 60 MiB ceiling. That ceiling only exists with Cloudflare in
+  front: on a VPS with a direct TLS terminator you can raise
+  `ATTACHMENT_MAX_BYTES` in `.env` and rebuild the client with
+  `-PmaxUploadMb=<n>`. See "About that 60 MB attachment limit" in the root README.
 
 ---
 

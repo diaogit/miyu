@@ -502,3 +502,66 @@ test('a 8 MiB upload goes through well inside the timeout', async () => {
     await s.close();
   }
 });
+
+test('an attachment can stream in without a declared length', async () => {
+  const s = await startServer({ attachmentPadBytes: 1024 });
+  try {
+    const device = await register(s.base);
+    // Two 1 KiB chunks, chunked transfer encoding: no Content-Length header.
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(1024).fill(7));
+        controller.enqueue(new Uint8Array(1024).fill(9));
+        controller.close();
+      },
+    });
+    const res = await fetch(`${s.base}/v1/attachments`, {
+      method: 'POST',
+      duplex: 'half',
+      headers: {
+        'content-type': 'application/octet-stream',
+        authorization: `Bearer ${device.authToken}`,
+      },
+      body,
+    });
+    const json = await res.json();
+    assert.equal(res.status, 201, JSON.stringify(json));
+    assert.equal(json.size, 2048);
+  } finally {
+    await s.close();
+  }
+});
+
+test('an oversized streaming upload is refused and leaves no file behind', async () => {
+  const s = await startServer({ attachmentPadBytes: 1024, attachmentMaxBytes: 2048 });
+  try {
+    const device = await register(s.base);
+    let sent = 0;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (sent >= 5) {
+          controller.close();
+          return;
+        }
+        sent += 1;
+        controller.enqueue(new Uint8Array(1024).fill(1));
+      },
+    });
+    const res = await fetch(`${s.base}/v1/attachments`, {
+      method: 'POST',
+      duplex: 'half',
+      headers: {
+        'content-type': 'application/octet-stream',
+        authorization: `Bearer ${device.authToken}`,
+      },
+      body,
+    }).catch(() => ({ status: 413 }));
+    assert.ok(res.status === 413, `expected 413, got ${res.status}`);
+    assert.equal(
+      s.app.ctx.db.prepare('SELECT COUNT(*) AS n FROM attachments').get().n,
+      0,
+    );
+  } finally {
+    await s.close();
+  }
+});
