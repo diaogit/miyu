@@ -1,0 +1,14 @@
+{
+  "name": "e2ee-relay-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ciphertext-only relay for the Miyu E2EE messenger (1:1 and groups). Knows no plaintext, no identity, no roster.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  }
+}

@@ -1,0 +1,27 @@
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Node
+node_modules/
+
+# Relay runtime state
+server/data/
+server/.env
+*.log
+
+# Android / Gradle
+client/build/
+client/app/build/
+client/.gradle/
+client/.kotlin/
+client/local.properties
+client/keystore.properties
+client/*.jks
+client/dist/
+*.apk
+
+# IDE
+.idea/
+*.iml
+.vscode/

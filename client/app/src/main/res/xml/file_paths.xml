@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Only the decrypted attachment cache and the profile image are shareable,
+         never the vault. -->
+    <files-path name="attachments" path="attachments/" />
+    <files-path name="profile" path="profile/" />
+    <cache-path name="captures" path="captures/" />
+</paths>

@@ -1,0 +1,45 @@
+services:
+  relay:
+    build: .
+    image: e2ee-relay:0.1.0
+    container_name: e2ee-relay
+    # No restart policy: a crash should stay visible (exit code + logs) instead
+    # of looping. Switch to `unless-stopped` once it runs fine, so the relay
+    # comes back after a NAS reboot.
+    restart: "no"
+
+    # Everything adjustable lives in .env next to this file.
+    env_file: .env
+    # Host port == container port, both driven by PORT in .env.
+    ports:
+      - "${PORT:-9999}:${PORT:-9999}"
+
+    volumes:
+      - ./data:/app/data
+
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # The entrypoint only chowns /app/data before starting the server, so it
+    # needs CHOWN. Never grant more than that.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:'+(process.env.PORT||9999)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

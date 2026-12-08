@@ -1,0 +1,29 @@
+# Caddy terminates TLS and proxies to the relay.
+# Put your real hostname in place of chat.example.com.
+
+chat.example.com {
+	encode zstd gzip
+
+	# SSE must not be buffered or compressed.
+	@sse {
+		header Accept *text/event-stream*
+	}
+	reverse_proxy @sse 127.0.0.1:9999 {
+		flush_interval -1
+	}
+
+	reverse_proxy 127.0.0.1:9999 {
+		# Long uploads (up to 64 MiB attachments) must not be cut at 30 s.
+		transport http {
+			read_timeout 15m
+			write_timeout 15m
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}

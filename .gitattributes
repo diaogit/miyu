@@ -1,0 +1,8 @@
+# Normalise line endings: the relay ships a shell entrypoint that must stay LF.
+* text=auto eol=lf
+*.bat text eol=crlf
+
+*.apk binary
+*.jks binary
+*.keystore binary
+*.png binary

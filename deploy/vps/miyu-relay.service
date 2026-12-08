@@ -1,0 +1,40 @@
+# systemd unit for a bare-metal VPS deployment.
+#
+#   sudo cp miyu-relay.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now miyu-relay
+
+[Unit]
+Description=Miyu E2EE relay
+Documentation=https://github.com/<you>/miyu
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=miyu
+Group=miyu
+WorkingDirectory=/opt/miyu/server
+EnvironmentFile=/opt/miyu/server/.env
+ExecStart=/usr/bin/node src/index.js
+Restart=always
+RestartSec=2
+
+# The relay only needs to write its own data directory.
+ReadWritePaths=/opt/miyu/server/data
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=false
+
+# Logs go to the journal: journalctl -u miyu-relay -f
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
