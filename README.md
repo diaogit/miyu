@@ -1,169 +1,137 @@
 # 密语 / Miyu
 
-**English** · [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md)
 
-An end-to-end encrypted messenger you can host yourself: an Android client, and a
-relay that only ever stores ciphertext.
+A self-hosted encrypted messenger. There's an Android app and a small relay; the
+relay stores ciphertext and public keys, nothing else.
 
-No phone number, no email, no account. The identity is a key pair generated on
-the device; the server knows nothing but a random device id.
+I wrote it because I wanted a chat app where the server is mine and the keys
+aren't. The relay has been running on a NAS at home since late 2025.
 
-```
-   ┌──────────────┐        fixed 4096-byte envelopes        ┌──────────────┐
-   │ Android app  │ ───────────────────────────────────────▶ │    relay     │
-   │  PQXDH +     │ ◀───────────────── SSE ───────────────── │  Node + SQLite│
-   │ DoubleRatchet│                                          │  (self-host) │
-   └──────────────┘                                          └──────────────┘
-        keys never leave the phone            stores ciphertext, public keys
-```
+## What it does
 
-## Features
+- One-to-one chats on the Signal protocol: PQXDH to set up a session, Double
+  Ratchet for every message after that. Private keys stay on the phone.
+- Groups of up to 16 people. Every member has their own sender key. When the
+  roster changes, all the keys are rotated, so someone who was removed can't read
+  what comes next.
+- Photos, files and videos. Images get re-encoded before upload, a small
+  thumbnail is sent first, and blobs are padded to fixed sizes.
+- Adding a contact by QR code. The code carries the person's identity key, so the
+  relay can't swap it later without the first message failing.
+- No Google services. QR scanning uses CameraX and ZXing; message delivery uses a
+  foreground service holding one SSE connection. It runs on de-Googled ROMs.
+- Notifications don't show message text unless you turn that on. Per-chat mute and
+  a quiet window are in the app.
+- Other apps can share links and files into a chat.
 
-- **1:1 chat** on the Signal protocol: PQXDH (X25519 + Kyber-1024) for session
-  setup, Double Ratchet for every message — forward secrecy and post-compromise
-  security, both real, not marketing.
-- **Groups up to 16 people** built on Signal sender keys. Roster changes bump an
-  epoch and rotate every member's key, so a removed member cannot read anything
-  sent afterwards.
-- **Photos, files, videos** with a 60 MB default ceiling (see below). Images are
-  re-encoded before upload (a 23 MB photo becomes ~40 KB), a thumbnail goes first,
-  and everything is padded to uniform sizes so the relay cannot tell a sticker
-  from a video.
-- **QR invites**: the invite carries the sender's identity key, so adding a
-  contact pins their key out-of-band and the relay cannot swap it later.
-- **No Google dependencies**: QR scanning uses CameraX + ZXing, delivery uses a
-  foreground service holding one SSE connection. It works on de-Googled ROMs.
-- **Quiet by design**: notifications are content-free by default, do-not-disturb
-  has a per-chat mute and an overnight window, and the app never uses wake locks
-  or alarms.
-- **Share sheet**: links and media from other apps go straight into a chat.
+## What the relay stores
 
-## What the relay knows
+| It keeps | It never has |
+| --- | --- |
+| ciphertext envelopes, all 4096 bytes | message contents |
+| encrypted attachments | file keys, file names |
+| a random device id per install | phone numbers, emails, contacts |
+| who sent each message | group rosters |
+| messages the recipient hasn't acked yet | anything after the ack |
 
-| Kept | Never kept |
-|---|---|
-| ciphertext envelopes, all exactly 4096 bytes | message contents |
-| encrypted attachment blobs | file keys, file names |
-| pseudonymous device ids | phone numbers, emails, contacts |
-| sender id per message | group membership |
-| unacked messages until they are acked | history after ack, read state |
+So it can still tell who talks to whom, when, and how often. Any relay can. The
+rest of the limits are listed in [SECURITY.md](SECURITY.md).
 
-It can still see **who talks to whom, when, and how often** — that is inherent to
-any relay, and it is listed in [`SECURITY.md`](SECURITY.md) rather than hidden.
-
-## Repository layout
+## Layout
 
 ```
-server/    relay: Node 22, zero npm dependencies, SSE, SQLite
+server/    relay: Node 22, no npm dependencies, SQLite, SSE
 client/    Android app: Kotlin, Compose, libsignal-android
-deploy/    deployment recipes (Docker, VPS + systemd, nginx, Cloudflare Tunnel)
+deploy/    Docker, VPS with systemd + Caddy, nginx, Cloudflare Tunnel
 ```
 
-Each folder has its own README with the API contract or the build instructions.
+Each folder has its own README.
 
-## Quick start
+## Running it
 
-### 1. Run a relay
+### Relay
 
 ```bash
 git clone https://github.com/diaogit/miyu.git
 cd miyu/server
 cp .env.example .env
 sudo docker compose up -d --build
-curl -s localhost:9999/healthz      # {"ok":true,...}
+curl -s localhost:9999/healthz
 ```
 
-Any of these works too — see [`deploy/README.md`](deploy/README.md) for the
-full matrix:
+[Docker is one option.](deploy/README.md) The relay is a single Node process, so
+a VPS with systemd and Caddy works fine too, and so does a Cloudflare Tunnel if
+you have no public IP. In every case you need TLS in front of it: the relay itself
+speaks plain HTTP on port 9999.
 
-- **VPS + systemd + Caddy** (no Docker), TLS handled by Caddy
-- **VPS + nginx**, if you already run nginx
-- **Behind Cloudflare Tunnel**, for hosts without a public IP
-
-Whatever you choose, put TLS in front: the relay speaks plain HTTP on 9999.
-
-#### About that 60 MB attachment limit
-
-It is **not** a protocol limit, and it is **not** a hard limit for your own
-deployment. The chain is:
-
-| Layer | Default | Where it comes from |
-|---|---|---|
-| client | 60 MiB | `BuildConfig.MAX_UPLOAD_MB`, chosen so one upload stays under Cloudflare's 100 MB per-request proxy limit |
-| relay | 64 MiB | `ATTACHMENT_MAX_BYTES` in `.env.example` |
-| Cloudflare | 100 MB per request | only when the relay sits behind a Cloudflare Tunnel |
-
-**Cloudflare's ceiling only applies if you put Cloudflare in front.** On a public
-VPS with Caddy or nginx terminating TLS, there is no proxy cap — raise both
-numbers and rebuild:
-
-```bash
-# client
-gradle :app:assembleRelease -PmaxUploadMb=500      # 500 MiB
-# relay
-ATTACHMENT_MAX_BYTES=524288000
-```
-
-Uploads are streamed straight to disk, so the relay's RAM is not the limit; the
-only real constraints are disk space and your uplink. The stored blob is the
-ciphertext (plaintext + 16 byte GCM tag) rounded up to a multiple of 64 KiB, and
-attachments are not chunked, so a dropped upload starts over.
-
-### 2. Build the app
+### Android app
 
 ```bash
 cd miyu/client
 export JAVA_HOME=/path/to/jdk17
-gradle :app:assembleDebug          # installable APK, no signing setup needed
+gradle :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-For a release build, copy `keystore.properties.example` to
-`keystore.properties`, point it at your key, and run `:app:assembleRelease`.
+A debug build installs without any signing setup. For a release build, copy
+`keystore.properties.example` to `keystore.properties`, point it at your key, and
+run `:app:assembleRelease`.
 
-### 3. Pair two phones
+### Pairing two phones
 
-1. On the first phone enter your relay URL and tap **创建身份并连接**.
-2. Open **我的 → 我的二维码**, and let the other phone scan it
-   (**我的 → 添加联系人 → 扫码添加**).
-3. Compare the safety number once (**🔒 in the chat header**) if you care about
-   the relay not being able to man-in-the-middle — see below.
+1. On the first phone, enter your relay URL and tap 创建身份并连接.
+2. Open 我的 → 我的二维码 on the first phone, and scan it from the second one via
+   我的 → 添加联系人 → 扫码添加.
+3. If you care about the relay not being able to sit in the middle, compare the
+   safety number once. The chat header has a lock button for it.
 
-## Security notes
+## Attachment size
 
-The cryptography is libsignal, not something written for this project:
+The app refuses files over 60 MiB. That number is `BuildConfig.MAX_UPLOAD_MB`, and
+it exists for one reason: Cloudflare rejects proxied request bodies above 100 MB,
+and most self-hosted setups put the relay behind a tunnel.
 
-- X3DH/PQXDH session setup with one-time prekeys,
-- Double Ratchet with per-message keys and skipped-key handling for out-of-order
-  delivery,
-- Sender Keys for groups,
-- the local vault is AES-256-GCM sealed with a non-exportable Android Keystore key.
+If your relay runs on a VPS with Caddy or nginx terminating TLS, there is no such
+limit. Rebuild the app with a bigger cap and raise the relay's ceiling to match:
 
-Two properties you should understand before trusting it:
+```bash
+gradle :app:assembleRelease -PmaxUploadMb=500
+```
 
-1. **The relay can still substitute an identity key** unless you verify the safety
-   number out of band. Scanning a QR invite pins the key at that moment; verifying
-   the safety number confirms it later. This is true of every messenger built on
-   this protocol family.
-2. **Background delivery depends on the foreground service staying alive.** There
-   is no push service, by design (no Google, no third party). Aggressive task
-   killers will still stop it; Android Doze delays delivery until the device
-   wakes.
+```ini
+ATTACHMENT_MAX_BYTES=524288000
+```
 
-Read [`SECURITY.md`](SECURITY.md) for the full threat model and the list of known
-limitations.
+Uploads are written to disk as they arrive, so memory isn't what limits you; disk
+space and your uplink are. Attachments go up in one piece, no chunking, so an
+interrupted upload starts again from zero.
+
+## Two things worth knowing
+
+**The relay can be the man in the middle.** Until you compare the safety number,
+a malicious relay could hand both phones its own keys. Scanning a QR invite pins
+the key at that moment; the safety number confirms it later. Skip both and you are
+trusting whoever runs the server. That's how this protocol family works, and it's
+true of Signal too.
+
+**Background delivery depends on one foreground service.** There's no push
+service, deliberately: no Google, no third party. If your phone's battery saver
+kills the service, messages arrive next time you open the app. Doze does the same
+thing while the screen is off for a long time.
 
 ## Status
 
-Early but working. Verified end to end on a real Android runtime: registration,
-PQXDH handshake, attachments with compression and thumbnails, groups with roster
-changes, QR invites, profile sharing, share-sheet intake, background delivery.
-The `client/README.md` keeps an honest "verified / not verified" list.
+Working but early. I've tested it on one physical phone and an emulator against a
+relay on a NAS: registration, PQXDH handshake, attachments, groups with roster
+changes, QR invites, profile sharing, share sheet, background delivery.
+[client/README.md](client/README.md) has the list of what was and wasn't actually
+verified.
 
-Contributions are welcome — issues and pull requests.
+Issues and pull requests are welcome.
 
 ## License
 
-**AGPL-3.0.** The client links `libsignal` (AGPL-3.0), so the combined work has to
-be AGPL too. In practice: if you host a modified relay for others, you must offer
-them the modified source. See [`LICENSE`](LICENSE).
+AGPL-3.0. The client links libsignal, which is AGPL-3.0, so the whole thing has to
+be. In practice: if you modify the relay and host it for other people, you owe
+them the modified source. See [LICENSE](LICENSE).

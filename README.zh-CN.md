@@ -1,110 +1,119 @@
 # 密语 / Miyu
 
-[English](README.md) · **简体中文**
+[English](README.md) | **简体中文**
 
-自托管的端到端加密聊天工具：一个 Android 客户端，一个只存密文的中继服务。
+自托管的加密聊天工具。一个安卓客户端，一个很小的中继；中继只存密文和公钥。
 
-没有手机号、没有邮箱、没有账号。身份就是设备上生成的一对密钥，服务端除了一个
-随机设备 ID 之外什么都不知道。
+做它的原因很简单：我想要一个服务器是自己的、密钥不是别人的聊天工具。中继从 2025 年底
+起一直跑在家里的一台群晖上。
 
-- **一对一**：Signal 协议（PQXDH 建立会话 + Double Ratchet 加密每条消息），
-  前向保密和事后恢复都是真的，不是宣传词。
-- **群聊**：基于 Signal sender key，最多 16 人；成员变更会提升 epoch 并轮换所有人
-  的群密钥，被移出的人读不到之后的消息。
-- **图片/文件/视频**：默认上限 60 MB（见下文，可自行调大）；图片发送前重编码
-  （23 MB 照片会变成约 40 KB），缩略图先行，密文按统一尺寸填充，中继分不出你发的
-  是表情还是视频。
-- **扫码加好友**：邀请码里带对方的身份公钥，扫码即完成身份固定。
-- **不依赖 Google**：扫码用 CameraX + ZXing，收发用前台服务保持一条 SSE 连接，
+## 功能
+
+- 一对一聊天走 Signal 协议：PQXDH 建立会话，之后每条消息都用 Double Ratchet 加密。
+  私钥一直在手机里。
+- 群聊最多 16 人，每个成员有自己的 sender key。群成员变化时所有人的密钥都会轮换，
+  被移出的人读不到之后的消息。
+- 图片、文件、视频。图片上传前会重编码，先发一张小缩略图，密文按固定尺寸填充。
+- 扫二维码加好友。二维码里带对方的身份公钥，所以中继事后换不了；换了第一条消息就会失败。
+- 不依赖 Google 服务。扫码用 CameraX + ZXing，收消息用一个前台服务保持一条 SSE 连接，
   去 GMS 的 ROM 也能用。
-- **不打扰**：通知默认不含正文；免打扰支持单会话静音和夜间时段；不用唤醒锁和闹钟。
+- 通知默认不显示正文，可以在设置里打开。单聊静音和免打扰时段都在 App 里。
+- 别的 App 可以把链接和文件分享进来。
 
-服务端**知道**：密文、随机设备 ID、消息的收发方、未读消息（直到确认）。
-服务端**不知道**：消息内容、文件密钥、手机号、通讯录、群成员。
-它仍能推断"谁和谁、什么时候、多频繁"——这是任何中继的固有属性，写在
-[`SECURITY.md`](SECURITY.md) 里而不是藏着。
+## 中继存了什么
 
-## 目录结构
+| 会存 | 不会存 |
+| --- | --- |
+| 密文信封，固定 4096 字节 | 消息内容 |
+| 加密后的附件 | 文件密钥、文件名 |
+| 每次安装随机生成的设备 ID | 手机号、邮箱、通讯录 |
+| 每条消息的发送方 | 群成员名单 |
+| 还没被确认收取的消息 | 确认之后的任何副本 |
+
+它仍然能看出谁在和谁聊、什么时候聊、聊得多频繁。任何中继都是这样，剩下的限制写在
+[SECURITY.md](SECURITY.md)。
+
+## 目录
 
 ```
-server/   中继：Node 22，零 npm 依赖，SSE，SQLite
+server/   中继：Node 22，无 npm 依赖，SQLite，SSE
 client/   安卓客户端：Kotlin、Compose、libsignal-android
-deploy/   部署方案：Docker、VPS + systemd、nginx、Cloudflare Tunnel
+deploy/   部署：Docker、VPS + systemd + Caddy、nginx、Cloudflare Tunnel
 ```
 
-## 快速开始
+每个目录都有自己的 README。
 
-### 1. 跑一个中继
+## 跑起来
+
+### 中继
 
 ```bash
 git clone https://github.com/diaogit/miyu.git
 cd miyu/server
 cp .env.example .env
 sudo docker compose up -d --build
-curl -s localhost:9999/healthz      # {"ok":true,...}
+curl -s localhost:9999/healthz
 ```
 
-没有 Docker 也可以，三种部署方式见 [`deploy/README.md`](deploy/README.md)：
+[Docker 只是其中一种方式](deploy/README.md)。中继就是一个 Node 进程，VPS 上用
+systemd + Caddy 完全够用；没有公网 IP 的话也可以挂 Cloudflare Tunnel。不管哪种，
+前面都得有 TLS：中继自己只说 HTTP，端口 9999。
 
-- **公网 VPS + systemd + Caddy**（不用 Docker，Caddy 自动申请证书）
-- **VPS + nginx**（已有 nginx 的话）
-- **Cloudflare Tunnel**（没有公网 IP / 不开放端口）
-
-无论哪种，前面都要有 TLS：中继本身只说 HTTP，端口 9999。
-
-#### 关于那个 60 MB 的附件上限
-
-它**不是协议限制**，也**不是你自己部署时的硬限制**。这条链是这样的：
-
-| 层 | 默认值 | 来源 |
-|---|---|---|
-| 客户端 | 60 MiB | `BuildConfig.MAX_UPLOAD_MB`，为的是单个上传不撞破 Cloudflare 的 100 MB 单请求上限 |
-| 中继 | 64 MiB | `.env.example` 里的 `ATTACHMENT_MAX_BYTES` |
-| Cloudflare | 单请求 100 MB | **只有**当中继挂在 Cloudflare Tunnel 后面时才有 |
-
-**Cloudflare 的上限只在你把 Cloudflare 放在前面时才成立。** 如果是公网 VPS 自己用
-Caddy 或 nginx 终止 TLS，根本没有这层代理限制，把两个数字调大再重新构建即可：
-
-```bash
-# 客户端
-gradle :app:assembleRelease -PmaxUploadMb=500      # 500 MiB
-# 中继
-ATTACHMENT_MAX_BYTES=524288000
-```
-
-上传是**流式落盘**的，不会整包进内存，所以中继的内存不是瓶颈；真正的限制只有磁盘
-空间和你的上行带宽。存储的 blob 是密文（明文 + 16 字节 GCM tag）向上取整到 64 KiB
-的倍数；附件不做分片，所以中断的传输要整块重来。
-
-### 2. 构建客户端
+### 安卓客户端
 
 ```bash
 cd miyu/client
 export JAVA_HOME=/path/to/jdk17
-gradle :app:assembleDebug          # 可直接安装，无需配置签名
+gradle :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-要出正式版：把 `keystore.properties.example` 复制成 `keystore.properties`，
-填上自己的密钥，然后 `:app:assembleRelease`。
+debug 版不需要配签名就能装。要出正式版，把 `keystore.properties.example` 复制成
+`keystore.properties`，填上自己的密钥，再跑 `:app:assembleRelease`。
 
-### 3. 两台手机配对
+### 两台手机配对
 
-1. 第一台填服务端地址 → **创建身份并连接**
-2. **我的 → 我的二维码**，另一台 **我的 → 添加联系人 → 扫码添加**
-3. 想确认中继没法做中间人，就核对一次**安全码**（聊天页右上角 🔒）
+1. 第一台填服务端地址，点「创建身份并连接」
+2. 第一台打开「我的 → 我的二维码」，第二台用「我的 → 添加联系人 → 扫码添加」扫它
+3. 想确认中继没法做中间人，核对一次安全码，聊天页右上角的锁形按钮就是
 
-## 两个必须理解的限制
+## 附件大小
 
-1. **不核对安全码的话，中继理论上可以替换身份公钥**。扫码邀请在扫码那一刻固定了
-   公钥，之后核对安全码可以再确认一次。所有基于这套协议的软件都是这样。
-2. **后台收消息依赖前台服务存活**。项目刻意不接推送服务（不碰 Google、不碰第三方），
-   因此激进的省电策略仍可能杀掉它；Android Doze 期间消息会在唤醒后到达。
+App 拒绝超过 60 MiB 的文件。这个数字来自 `BuildConfig.MAX_UPLOAD_MB`，存在的理由只有
+一个：Cloudflare 不接受超过 100 MB 的代理请求体，而自建大多会把中继挂在隧道后面。
 
-完整威胁模型和已知限制见 [`SECURITY.md`](SECURITY.md)。
+如果中继在 VPS 上、由 Caddy 或 nginx 终止 TLS，就没有这个限制。重新构建时把上限调大，
+同时把中继的限制改成一样的：
+
+```bash
+gradle :app:assembleRelease -PmaxUploadMb=500
+```
+
+```ini
+ATTACHMENT_MAX_BYTES=524288000
+```
+
+上传是边收边写盘的，卡你的不是内存，是磁盘空间和上行带宽。附件不分片，传断了要整块
+重来。
+
+## 两点值得知道
+
+**中继可以做中间人。** 在你核对安全码之前，一个恶意的中继可以把两台手机的密钥都换成自己
+的。扫码邀请会在扫码那一刻固定公钥，安全码可以事后确认。两样都不做，就等于完全信任
+跑服务端的人。这类协议都是这个性质，Signal 也一样。
+
+**后台收消息靠一个前台服务撑着。** 这里没有推送服务，是故意的：不用 Google，也不用第三方。
+手机省电策略把服务杀掉的话，消息要等你下次打开 App 才到；长时间息屏进 Doze 也是同样。
+
+## 状态
+
+能用，但还早。我在一台真机加一个模拟器上，对着 NAS 上的中继测过：注册、PQXDH 握手、
+附件、群成员变更、扫码邀请、资料同步、系统分享、后台接收。
+具体哪些测过、哪些没测过，[client/README.md](client/README.md) 里列着。
+
+欢迎提 issue 和 PR。
 
 ## 许可证
 
-**AGPL-3.0**。客户端链接了 `libsignal`（AGPL-3.0），因此整体必须同样以 AGPL 发布。
-实际含义：如果你修改了中继并对外提供服务，你需要向使用者提供修改后的源码。
-详见 [`LICENSE`](LICENSE)。
+AGPL-3.0。客户端链接了 libsignal，它是 AGPL-3.0，所以整体也必须是。实际含义：如果你改了
+中继并给别人提供服务，需要把改后的源码给使用者。详见 [LICENSE](LICENSE)。
